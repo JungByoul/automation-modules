@@ -1,0 +1,9 @@
+﻿[weather2tg]
+평일 아침 날씨 음성 알림 (기상청+에어코리아 → TTS → 텔레그램, GitHub Actions 예약 실행)
+
+- main.py : 전체 흐름(수집→멘트→음성→전송), --dry-run 지원
+- kma.py : 기상청 단기예보/초단기실황 + 위경도→격자 변환
+- air.py : 에어코리아 측정소 실시간 미세먼지
+- notify.py : 텔레그램 전송
+- .env.example : 로컬 실행용 환경변수 예시
+- 워크플로 : 레포 루트 .github/workflows/morning-weather.yml

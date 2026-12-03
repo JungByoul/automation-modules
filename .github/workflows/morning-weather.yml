@@ -1,0 +1,40 @@
+name: morning-weather
+
+on:
+  schedule:
+    - cron: "20 21 * * 0-4"   # UTC 일~목 21:20 = KST 월~금 06:20 (혼잡 시 수 분 지연 가능)
+  workflow_dispatch: {}
+
+concurrency:
+  group: morning-weather
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: weather2tg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: weather2tg/requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Send weather
+        env:
+          KMA_SERVICE_KEY: ${{ secrets.KMA_SERVICE_KEY }}
+          AIR_SERVICE_KEY: ${{ secrets.AIR_SERVICE_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          LAT: ${{ vars.LAT }}
+          LON: ${{ vars.LON }}
+          NX: ${{ vars.NX }}
+          NY: ${{ vars.NY }}
+          LOCATION_NAME: ${{ vars.LOCATION_NAME }}
+          AIR_STATION: ${{ vars.AIR_STATION }}
+          TTS_VOICE: ${{ vars.TTS_VOICE }}
+        run: python main.py
