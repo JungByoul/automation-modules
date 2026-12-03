@@ -30,6 +30,7 @@ jobs:
           AIR_SERVICE_KEY: ${{ secrets.AIR_SERVICE_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          LOCATIONS: ${{ vars.LOCATIONS }}
           LAT: ${{ vars.LAT }}
           LON: ${{ vars.LON }}
           NX: ${{ vars.NX }}

@@ -46,8 +46,9 @@ def hour(h: int) -> str:
     return "낮 12시" if h == 12 else f"오후 {h - 12}시"
 
 
-def compose(now: datetime, place: str, cur: float | None, fc: dict, dust: dict | None, dust_err: str | None) -> str:
-    lines = [f"좋은 아침이에요. {now.month}월 {now.day}일 {WEEKDAY[now.weekday()]}요일, {place} 날씨입니다."]
+def section(place: str, cur: float | None, fc: dict, dust: dict | None, dust_err: str | None) -> str:
+    """한 지역의 날씨 멘트."""
+    lines = [f"{place}입니다."]
 
     temps = []
     if cur is not None:
@@ -80,9 +81,47 @@ def compose(now: datetime, place: str, cur: float | None, fc: dict, dust: dict |
             lines.append(", ".join(parts) + "." + (" 마스크 챙기세요." if bad else ""))
     elif dust_err:
         lines.append("미세먼지 정보는 지금 가져오지 못했어요.")
-
-    lines.append("오늘도 좋은 하루 보내세요.")
     return " ".join(lines)
+
+
+def compose(now: datetime, sections: list[str]) -> str:
+    head = f"좋은 아침이에요. {now.month}월 {now.day}일 {WEEKDAY[now.weekday()]}요일 날씨입니다."
+    return "\n\n".join([head, *sections, "오늘도 좋은 하루 보내세요."])
+
+
+def parse_locations() -> list[dict]:
+    """LOCATIONS="이름,nx,ny,측정소;이름,nx,ny,측정소" 우선. 없으면 단일 지역 변수(LAT/LON 또는 NX/NY) 사용."""
+    raw = env("LOCATIONS")
+    if raw:
+        locs = []
+        for chunk in raw.split(";"):
+            if not chunk.strip():
+                continue
+            name, nx, ny, *rest = [p.strip() for p in chunk.split(",")]
+            locs.append({"name": name, "nx": int(nx), "ny": int(ny), "station": rest[0] if rest and rest[0] else None})
+        return locs
+    if env("NX") and env("NY"):
+        nx, ny = int(env("NX")), int(env("NY"))
+    else:
+        nx, ny = kma.latlon_to_grid(float(env("LAT", "37.5665")), float(env("LON", "126.9780")))
+    return [{"name": env("LOCATION_NAME", "우리 동네"), "nx": nx, "ny": ny, "station": env("AIR_STATION")}]
+
+
+def build_section(loc: dict, key: str, air_key: str, now: datetime) -> str:
+    fc = kma.today_forecast(key, loc["nx"], loc["ny"], now)
+    try:
+        cur = kma.current_temp(key, loc["nx"], loc["ny"], now)
+    except Exception as e:  # 실황은 없어도 멘트는 가능
+        print(f"[경고] {loc['name']} 현재 기온 조회 실패: {e}", file=sys.stderr)
+        cur = None
+    dust, dust_err = None, None
+    if loc["station"]:
+        try:
+            dust = air.fine_dust(air_key, loc["station"])
+        except Exception as e:
+            dust_err = str(e)
+            print(f"[경고] {loc['name']} 미세먼지 조회 실패: {e}", file=sys.stderr)
+    return section(loc["name"], cur, fc, dust, dust_err)
 
 
 async def _tts(text: str, voice: str, path: Path) -> None:
@@ -112,38 +151,28 @@ def main() -> int:
     if not args.dry_run and not (token and chat_id):
         sys.exit("TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID 가 필요합니다.")
 
+    key = env("KMA_SERVICE_KEY")
+    if not key:
+        sys.exit("KMA_SERVICE_KEY 가 필요합니다.")
+    now = datetime.now(KST)
+    sections, errors = [], []
     try:
-        key = env("KMA_SERVICE_KEY") or sys.exit("KMA_SERVICE_KEY 가 필요합니다.")
-        if env("NX") and env("NY"):
-            nx, ny = int(env("NX")), int(env("NY"))
-        else:
-            nx, ny = kma.latlon_to_grid(float(env("LAT", "37.5665")), float(env("LON", "126.9780")))
-        place = env("LOCATION_NAME", "우리 동네")
-        now = datetime.now(KST)
-
-        fc = kma.today_forecast(key, nx, ny, now)
-        try:
-            cur = kma.current_temp(key, nx, ny, now)
-        except Exception as e:  # 실황은 없어도 멘트는 가능
-            print(f"[경고] 현재 기온 조회 실패: {e}", file=sys.stderr)
-            cur = None
-
-        dust, dust_err = None, None
-        station = env("AIR_STATION")
-        if station:
+        for loc in parse_locations():
             try:
-                dust = air.fine_dust(env("AIR_SERVICE_KEY", key), station)
-            except Exception as e:
-                dust_err = str(e)
-                print(f"[경고] 미세먼지 조회 실패: {e}", file=sys.stderr)
+                sections.append(build_section(loc, key, env("AIR_SERVICE_KEY", key), now))
+            except Exception as e:  # 한 지역이 실패해도 나머지는 보낸다
+                errors.append(f"{loc['name']}: {e}")
+                print(f"[경고] {loc['name']} 예보 조회 실패: {e}", file=sys.stderr)
+    except Exception as e:  # LOCATIONS 형식 오류 등
+        errors.append(f"설정 오류: {e}")
 
-        text = compose(now, place, cur, fc, dust, dust_err)
-    except Exception as e:
-        msg = f"⚠️ 아침 날씨 알림 실패: {e}"
+    if not sections:
+        msg = "⚠️ 아침 날씨 알림 실패\n" + "\n".join(errors)
         print(msg, file=sys.stderr)
         if not args.dry_run:
             notify.send_text(token, chat_id, msg)
         return 1
+    text = compose(now, sections)
 
     print(text)
     out_dir = HERE / "out"
@@ -157,7 +186,7 @@ def main() -> int:
 
     if args.dry_run:
         return 0
-    notify.send_text(token, chat_id, f"🌤 {text}")
+    notify.send_text(token, chat_id, f"🌤 {text}" + ("\n\n⚠️ " + " / ".join(errors) if errors else ""))
     if audio:
         notify.send_audio(token, chat_id, audio)
     return 0
